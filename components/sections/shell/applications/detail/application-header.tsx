@@ -64,10 +64,12 @@ import {
   ApplicationTransferDialog,
   type TransferUser,
 } from "./application-transfer-dialog";
+import type { Fee } from "@/lib/applications/fee-types";
 
 interface ApplicationHeaderProps {
   application: Application;
   organizationSlug: string;
+  fees: Fee[] | undefined;
   totalDue: number;
   totalPaid: number;
   totalPending: number;
@@ -78,6 +80,7 @@ interface ApplicationHeaderProps {
 export function ApplicationHeader({
   application,
   organizationSlug,
+  fees,
   totalDue,
   totalPaid,
   totalPending,
@@ -445,6 +448,8 @@ export function ApplicationHeader({
         <ApplicationProfileSummary application={application} />
       </EntityDetailProfile>
       <ApplicationBalanceCard
+        key={application._id}
+        fees={fees}
         totalDue={totalDue}
         totalPaid={totalPaid}
         totalPending={totalPending}

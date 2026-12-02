@@ -277,6 +277,7 @@ function ApplicationDetailContent({
           <ApplicationHeader
             application={application}
             organizationSlug={organizationSlug}
+            fees={fees}
             totalDue={totalDue}
             totalPaid={totalPaid}
             totalPending={totalPending}

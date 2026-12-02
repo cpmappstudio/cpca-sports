@@ -72,6 +72,7 @@ function renderHeader(version: 1 | 2) {
     <ApplicationHeader
       application={application(version)}
       organizationSlug="test"
+      fees={[]}
       totalDue={0}
       totalPaid={0}
       totalPending={0}

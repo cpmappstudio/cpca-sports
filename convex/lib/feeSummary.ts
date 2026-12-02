@@ -49,7 +49,7 @@ export async function getPaymentDetails(
   }));
 }
 
-function calculateFeeSummary(
+export function calculateFeeSummary(
   fees: Array<{
     totalAmount: number;
     paidAmount: number;

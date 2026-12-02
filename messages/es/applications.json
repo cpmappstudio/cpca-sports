@@ -237,6 +237,8 @@
     "summary": {
       "title": "Resumen de Pagos",
       "description": "Resumen de todas las tarifas y pagos de esta solicitud",
+      "filterYear": "Filtrar resumen de pagos por año del cargo",
+      "allYears": "Todos los años",
       "totalDue": "Total a Pagar",
       "totalPaid": "Total Pagado",
       "pending": "Pendiente"
