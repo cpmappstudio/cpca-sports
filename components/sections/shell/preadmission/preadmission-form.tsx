@@ -1,6 +1,8 @@
 "use client";
 
 import { useTranslations } from "next-intl";
+import { Authenticated, usePreloadedQuery, type Preloaded } from "convex/react";
+import { api } from "@/convex/_generated/api";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -22,17 +24,25 @@ import {
   type PreadmissionStepItem,
 } from "./preadmission-steps-navigation";
 import { usePreadmissionForm } from "./use-preadmission-form";
-import type { AvailableProgramForApplication } from "./preadmission-types";
 
 interface PreAdmissionFormProps {
   organizationSlug: string;
-  programs: AvailableProgramForApplication[];
+  preloadedPrograms: Preloaded<typeof api.programs.listForApplication>;
 }
 
-export function PreAdmissionForm({
+export function PreAdmissionForm(props: PreAdmissionFormProps) {
+  return (
+    <Authenticated>
+      <PreAdmissionFormContent {...props} />
+    </Authenticated>
+  );
+}
+
+function PreAdmissionFormContent({
   organizationSlug,
-  programs,
+  preloadedPrograms,
 }: PreAdmissionFormProps) {
+  const programs = usePreloadedQuery(preloadedPrograms);
   const t = useTranslations("preadmission");
   const form = usePreadmissionForm({ organizationSlug, programs });
 
@@ -74,7 +84,7 @@ export function PreAdmissionForm({
 
   const description = form.isCoreStep
     ? t("core.cardDescription")
-    : form.selectedProgram?.name ?? t("core.programDescription");
+    : (form.selectedProgram?.name ?? t("core.programDescription"));
 
   return (
     <div className="min-h-screen">

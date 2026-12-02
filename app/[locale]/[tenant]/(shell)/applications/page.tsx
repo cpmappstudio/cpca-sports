@@ -8,6 +8,7 @@ import { ApplicationsTableAdminWrapper } from "@/components/sections/shell/appli
 import { preloadedQueryResult } from "convex/nextjs";
 import { ROUTES } from "@/lib/navigation/routes";
 import { getTenantAccess } from "@/lib/auth/tenant-access";
+import { TenantAccessPending } from "@/components/sections/shell/organizations/tenant-access-pending";
 
 interface PageProps {
   params: Promise<{ tenant: string }>;
@@ -22,11 +23,14 @@ export default async function ApplicationsPage({
   const { tab } = await searchParams;
   const token = await getAuthToken();
   const initialTab = tab === "archived" ? "archived" : "active";
-  const [{ isAdmin }, t, preloadedOrganization] = await Promise.all([
+  const [{ isAdmin, hasAccess }, t, preloadedOrganization] = await Promise.all([
     getTenantAccess(tenant, token),
     getTranslations("Applications.page"),
     preloadQuery(api.organizations.getBySlug, { slug: tenant }, { token }),
   ]);
+  if (!hasAccess) {
+    return <TenantAccessPending tenant={tenant} />;
+  }
   const organization = preloadedQueryResult(preloadedOrganization);
 
   if (!isAdmin) {

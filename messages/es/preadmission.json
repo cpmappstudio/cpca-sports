@@ -32,6 +32,7 @@
     "programTitle": "Programa",
     "programDescription": "Selecciona el programa al que deseas aplicar.",
     "emptyPrograms": "No hay programas disponibles en este momento. Inténtalo más tarde.",
+    "programUnavailable": "El programa que seleccionaste ya no está disponible. Elige un programa para continuar.",
     "firstName": "Nombre",
     "firstNamePlaceholder": "Escribe el nombre del solicitante...",
     "lastName": "Apellido",

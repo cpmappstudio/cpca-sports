@@ -55,6 +55,11 @@
     "location": "Ubicación",
     "clubs": "Clubes",
     "status": "Estado",
+    "sync": {
+      "pending": "Preparando tu cuenta…",
+      "delayed": "Tu acceso aún no está listo. Inténtalo de nuevo o selecciona abajo una organización a la que pertenezcas.",
+      "retry": "Reintentar"
+    },
     "mismatch": {
       "title": "Organización no disponible",
       "description": "No tienes acceso a la organización \"{organization}\". Por favor selecciona una organización a la que pertenezcas."

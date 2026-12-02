@@ -38,6 +38,7 @@
     "emptyDescription": "Create your first program to start defining its form, documents, and payments.",
     "updatedLabel": "Updated {date}",
     "status": {
+      "draft": "Draft",
       "active": "Active",
       "inactive": "Inactive"
     },

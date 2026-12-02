@@ -159,16 +159,25 @@ function ProgramCard({
           <Card className="relative mx-auto h-full w-full max-w-sm overflow-hidden pt-0 transition-all group-hover:-translate-y-0.5 group-hover:shadow-md group-focus-visible:ring-2 group-focus-visible:ring-ring group-focus-visible:ring-offset-2">
             <div
               className={`absolute top-3 left-3 z-40 h-2.5 w-2.5 rounded-full ${
-                active
-                  ? "bg-emerald-400 shadow-[0_0_14px_rgba(74,222,128,0.9)]"
-                  : "bg-red-500 shadow-[0_0_14px_rgba(239,68,68,0.8)]"
+                program.isDraft
+                  ? "bg-amber-400"
+                  : active
+                    ? "bg-emerald-400 shadow-[0_0_14px_rgba(74,222,128,0.9)]"
+                    : "bg-red-500 shadow-[0_0_14px_rgba(239,68,68,0.8)]"
               }`}
               title={
-                active
-                  ? t("programsGrid.status.active")
-                  : t("programsGrid.status.inactive")
+                program.isDraft
+                  ? t("programsGrid.status.draft")
+                  : active
+                    ? t("programsGrid.status.active")
+                    : t("programsGrid.status.inactive")
               }
             />
+            {program.isDraft ? (
+              <span className="absolute top-2.5 left-7 z-40 rounded bg-background px-2 text-xs">
+                {t("programsGrid.status.draft")}
+              </span>
+            ) : null}
             <div className="absolute top-2.5 right-2.5 z-40">
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>

@@ -32,6 +32,7 @@
     "programTitle": "Program",
     "programDescription": "Select the program you want to apply for.",
     "emptyPrograms": "There are no programs available right now. Please try again later.",
+    "programUnavailable": "Your selected program is no longer available. Please choose a program to continue.",
     "firstName": "First Name",
     "firstNamePlaceholder": "Type the applicant's first name...",
     "lastName": "Last Name",

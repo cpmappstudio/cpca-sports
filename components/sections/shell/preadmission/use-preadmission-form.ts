@@ -80,10 +80,20 @@ export function usePreadmissionForm({
   const isLastStep = currentStepIndex === totalSteps - 1;
 
   useEffect(() => {
-    if (!selectedProgramId && programs.length === 1) {
-      setSelectedProgramId(programs[0]._id);
-    }
-  }, [programs, selectedProgramId]);
+    if (!selectedProgramId || selectedProgram) return;
+    setSelectedProgramId(null);
+    setProgramValues({});
+    setCompletedSteps(new Set());
+    setCurrentStepIndex(0);
+    setErrors({});
+    setSubmitError(tCore("programUnavailable"));
+  }, [selectedProgramId, selectedProgram, tCore]);
+
+  useEffect(() => {
+    setCurrentStepIndex(0);
+    setCompletedSteps(new Set());
+    setErrors({});
+  }, [selectedProgram?.formDefinition]);
 
   const clearError = (field: string) => {
     setErrors((current) => {
@@ -128,7 +138,7 @@ export function usePreadmissionForm({
   const validateCoreStep = () => {
     const nextErrors: ProgramFormErrors = {};
 
-    if (!selectedProgramId) {
+    if (!selectedProgram) {
       nextErrors.programId = tValidation("required");
     }
     if (!applicant.photoStorageId) {
@@ -195,6 +205,11 @@ export function usePreadmissionForm({
   };
 
   const handleSubmit = async () => {
+    if (!selectedProgram) {
+      setCurrentStepIndex(0);
+      setErrors({ programId: tValidation("required") });
+      return;
+    }
     if (!isLastStep) {
       advanceStep();
       return;

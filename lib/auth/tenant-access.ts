@@ -27,6 +27,20 @@ export async function getTenantAccess(
   tenant: string,
   token?: string,
 ): Promise<TenantAccess> {
+  const resolvedToken = token ?? (await getAuthToken());
+  const currentUser = await fetchQuery(
+    api.users.me,
+    {},
+    { token: resolvedToken },
+  );
+  const membership = currentUser?.memberships.find(
+    (item) => item.organizationSlug === tenant,
+  );
+
+  if (!currentUser?.isActive || (!currentUser.isSuperAdmin && !membership)) {
+    return { hasAccess: false, isAdmin: false };
+  }
+
   if (isSingleTenantMode()) {
     const authObject = await auth();
     const hasCanonicalTenant = tenant === DEFAULT_TENANT_SLUG;
@@ -42,20 +56,6 @@ export async function getTenantAccess(
     return { hasAccess, isAdmin };
   }
 
-  const resolvedToken = token ?? (await getAuthToken());
-  const currentUser = await fetchQuery(
-    api.users.me,
-    {},
-    { token: resolvedToken },
-  );
-
-  if (!currentUser) {
-    return { hasAccess: false, isAdmin: false };
-  }
-
-  const membership = currentUser.memberships.find(
-    (item) => item.organizationSlug === tenant,
-  );
   const hasAccess = currentUser.isSuperAdmin || Boolean(membership);
   const isAdmin = currentUser.isSuperAdmin || isAdminRole(membership?.role);
 

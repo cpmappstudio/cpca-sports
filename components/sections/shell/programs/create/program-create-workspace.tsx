@@ -103,6 +103,10 @@ export function ProgramCreateWorkspace({
   const { serializedFormDefinition } = editorState;
   const { savablePaymentConfigs } = editorState;
   const [savedIconKey, setSavedIconKey] = useState(initialProgram.iconKey);
+  const [isDraft, setIsDraft] = useState(initialProgram.isDraft);
+  useEffect(() => {
+    setIsDraft(initialProgram.isDraft);
+  }, [initialProgram._id, initialProgram.isDraft]);
   const [summaryFields, setSummaryFields] = useState(
     initialProgram.summaryFields,
   );
@@ -123,7 +127,8 @@ export function ProgramCreateWorkspace({
     editorState.hasUnsavedCore ||
     iconKey !== savedIconKey ||
     JSON.stringify(selectedSummaryFields) !== savedSummaryFields;
-  const canSaveProgram = hasUnsavedProgram || editorState.hasUnsavedChanges;
+  const canSaveProgram =
+    isDraft || hasUnsavedProgram || editorState.hasUnsavedChanges;
   const [selectedTemplateName, setSelectedTemplateName] = useState(() => {
     const currentTemplate = templates.find(
       (template) => template._id === initialProgram.formTemplateId,
@@ -230,6 +235,7 @@ export function ProgramCreateWorkspace({
       });
 
       if (result.savedProgram) {
+        setIsDraft(false);
         setSavedIconKey(iconKey);
         setSummaryFields(selectedSummaryFields);
         setSavedSummaryFields(JSON.stringify(selectedSummaryFields));

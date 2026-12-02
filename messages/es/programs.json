@@ -38,6 +38,7 @@
     "emptyDescription": "Crea tu primer programa para empezar a definir su formulario, documentos y cobros.",
     "updatedLabel": "Actualizado {date}",
     "status": {
+      "draft": "Borrador",
       "active": "Activo",
       "inactive": "Desactivado"
     },

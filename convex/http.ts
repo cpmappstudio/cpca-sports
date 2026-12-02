@@ -1,4 +1,7 @@
-import { save as saveDocumentPdf, options as documentPdfOptions } from "./documentPdfHttp";
+import {
+  save as saveDocumentPdf,
+  options as documentPdfOptions,
+} from "./documentPdfHttp";
 import { httpRouter } from "convex/server";
 import { httpAction } from "./_generated/server";
 import { Webhook } from "svix";
@@ -100,14 +103,34 @@ const handleClerkWebhook = httpAction(async (ctx, request) => {
   try {
     switch (event.type) {
       // User events
-      case "user.created": {
-        const resolvedRole = resolveSingleTenantRole(event.data);
-        await ctx.runMutation(internal.users.upsertFromClerk, {
-          data: event.data,
+      case "user.created":
+      case "user.updated": {
+        // Retries can arrive after newer role changes or after pending signup was cleared.
+        const currentUser = await clerkClient.users.getUser(event.data.id);
+        const data = {
+          id: currentUser.id,
+          first_name: currentUser.firstName,
+          last_name: currentUser.lastName,
+          image_url: currentUser.imageUrl,
+          primary_email_address_id: currentUser.primaryEmailAddressId,
+          email_addresses: currentUser.emailAddresses.map(
+            ({ id, emailAddress }) => ({
+              id,
+              email_address: emailAddress,
+            }),
+          ),
+          public_metadata: currentUser.publicMetadata,
+          banned: currentUser.banned,
+          locked: currentUser.locked,
+        };
+        const resolvedRole = resolveSingleTenantRole(data);
+        const userId = await ctx.runMutation(internal.users.upsertFromClerk, {
+          data,
         });
+        if (!userId) break;
 
         if (SINGLE_TENANT_MODE) {
-          await ensureSingleTenantMetadataRole(event.data, resolvedRole);
+          await ensureSingleTenantMetadataRole(data, resolvedRole);
           await ctx.runMutation(internal.members.upsertFromSingleTenant, {
             clerkUserId: event.data.id,
             organizationSlug: DEFAULT_TENANT_SLUG,
@@ -116,48 +139,55 @@ const handleClerkWebhook = httpAction(async (ctx, request) => {
           break;
         }
 
-        // Auto-add user to organization if pendingOrganizationSlug is set
-        const pendingOrgSlug = event.data.unsafe_metadata
-          ?.pendingOrganizationSlug as string | undefined;
-        if (pendingOrgSlug) {
-          // Find organization by slug in Clerk
-          const orgsResponse =
-            await clerkClient.organizations.getOrganizationList({
-              query: pendingOrgSlug,
-            });
-          const org = orgsResponse.data.find((o) => o.slug === pendingOrgSlug);
-
-          if (org) {
-            // Add user to organization with default member role
-            await clerkClient.organizations.createOrganizationMembership({
-              organizationId: org.id,
-              userId: event.data.id,
-              role: "org:member",
-            });
-
-            // Clear the pending metadata
-            await clerkClient.users.updateUser(event.data.id, {
-              unsafeMetadata: {
-                ...event.data.unsafe_metadata,
-                pendingOrganizationSlug: undefined,
-              },
-            });
+        const pendingOrgSlug =
+          currentUser.unsafeMetadata.pendingOrganizationSlug;
+        if (typeof pendingOrgSlug === "string" && pendingOrgSlug) {
+          const organization = await clerkClient.organizations.getOrganization({
+            slug: pendingOrgSlug,
+          });
+          const membershipArgs = {
+            organizationId: organization.id,
+            userId: [event.data.id],
+            limit: 1,
+          };
+          let membership = (
+            await clerkClient.organizations.getOrganizationMembershipList(
+              membershipArgs,
+            )
+          ).data[0];
+          if (!membership) {
+            try {
+              membership =
+                await clerkClient.organizations.createOrganizationMembership({
+                  organizationId: organization.id,
+                  userId: event.data.id,
+                  role: "org:member",
+                });
+            } catch (error) {
+              // Another delivery may have created the membership in the meantime.
+              membership = (
+                await clerkClient.organizations.getOrganizationMembershipList(
+                  membershipArgs,
+                )
+              ).data[0];
+              if (!membership) throw error;
+            }
           }
-        }
-        break;
-      }
-
-      case "user.updated": {
-        const resolvedRole = resolveSingleTenantRole(event.data);
-        await ctx.runMutation(internal.users.upsertFromClerk, {
-          data: event.data,
-        });
-        if (SINGLE_TENANT_MODE) {
-          await ensureSingleTenantMetadataRole(event.data, resolvedRole);
-          await ctx.runMutation(internal.members.upsertFromSingleTenant, {
-            clerkUserId: event.data.id,
-            organizationSlug: DEFAULT_TENANT_SLUG,
-            role: resolvedRole,
+          await ctx.runMutation(internal.members.upsertFromClerk, {
+            data: {
+              id: membership.id,
+              role: membership.role,
+              public_user_data: { user_id: event.data.id },
+              organization: {
+                id: organization.id,
+                name: organization.name,
+                slug: organization.slug,
+                image_url: organization.imageUrl,
+              },
+            },
+          });
+          await clerkClient.users.updateUserMetadata(event.data.id, {
+            unsafeMetadata: { pendingOrganizationSlug: null },
           });
         }
         break;
@@ -235,14 +265,10 @@ const handleClerkWebhook = httpAction(async (ctx, request) => {
   } catch (error) {
     const err = error as Error;
     console.error(`Webhook error: ${err.message}`);
-    // Return 200 to prevent Clerk from retrying infinitely
-    return new Response(
-      JSON.stringify({ success: false, error: err.message }),
-      {
-        status: 200,
-        headers: { "Content-Type": "application/json" },
-      },
-    );
+    return new Response(JSON.stringify({ success: false }), {
+      status: 500,
+      headers: { "Content-Type": "application/json" },
+    });
   }
 });
 
@@ -296,8 +322,16 @@ const handleSquareWebhook = httpAction(async (ctx, request) => {
 });
 
 const http = httpRouter();
-http.route({ path: "/application-document-pdf", method: "POST", handler: saveDocumentPdf });
-http.route({ path: "/application-document-pdf", method: "OPTIONS", handler: documentPdfOptions });
+http.route({
+  path: "/application-document-pdf",
+  method: "POST",
+  handler: saveDocumentPdf,
+});
+http.route({
+  path: "/application-document-pdf",
+  method: "OPTIONS",
+  handler: documentPdfOptions,
+});
 
 http.route({
   path: CLERK_WEBHOOK_PATH,
