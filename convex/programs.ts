@@ -431,6 +431,15 @@ export const remove = mutation({
         "Move or delete assigned coaches before deleting this program",
       );
     }
+    const historicalActivity = await ctx.db
+      .query("coachActivities")
+      .withIndex("byProgram", (q) => q.eq("programId", args.programId))
+      .first();
+    if (historicalActivity) {
+      throw new Error(
+        "Programs with coach activity history cannot be deleted. Deactivate the program instead.",
+      );
+    }
     const coachOptions = await ctx.db
       .query("programCoachOptions")
       .withIndex("byProgram", (q) => q.eq("programId", args.programId))

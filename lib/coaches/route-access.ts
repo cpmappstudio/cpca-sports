@@ -3,6 +3,7 @@ import "server-only";
 import { auth } from "@clerk/nextjs/server";
 import { getAuthToken } from "@/lib/auth/auth";
 import { getTenantAccess } from "@/lib/auth/tenant-access";
+import { ConvexError } from "convex/values";
 
 export class CoachRouteError extends Error {
   constructor(
@@ -26,6 +27,23 @@ export async function requireCoachRouteAdmin(tenant: string) {
 }
 
 export function coachRouteError(error: unknown, fallback: string) {
+  if (error instanceof ConvexError) {
+    const data = error.data;
+    if (typeof data === "string") return { status: 400, message: data };
+    if (
+      data &&
+      typeof data === "object" &&
+      "message" in data &&
+      typeof data.message === "string"
+    )
+      return {
+        status:
+          "status" in data && typeof data.status === "number"
+            ? data.status
+            : 400,
+        message: data.message,
+      };
+  }
   const errorStatus = (error as { status?: unknown })?.status;
   const status =
     error instanceof CoachRouteError

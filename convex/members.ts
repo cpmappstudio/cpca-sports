@@ -2,6 +2,7 @@ import { v } from "convex/values";
 import { query, internalMutation } from "./_generated/server";
 import { getCurrentUser } from "./lib/auth";
 import { hasOrgAdminAccess } from "./lib/permissions";
+import { isClerkUserUnavailable } from "./lib/clerkProfile";
 
 const roleValidator = v.union(
   v.literal("superadmin"),
@@ -190,11 +191,7 @@ export const upsertFromClerk = internalMutation({
       return null;
     }
 
-    const tombstone = await ctx.db
-      .query("clerkUserTombstones")
-      .withIndex("byClerkId", (q) => q.eq("clerkId", clerkUserId))
-      .unique();
-    if (tombstone) return null;
+    if (await isClerkUserUnavailable(ctx, clerkUserId)) return null;
 
     // Find or create user
     let user = await ctx.db
@@ -228,7 +225,6 @@ export const upsertFromClerk = internalMutation({
         return null;
       }
     }
-
     // Find or create organization
     let organization = await ctx.db
       .query("organizations")
@@ -315,14 +311,37 @@ export const deleteFromClerk = internalMutation({
   args: { data: v.any() },
   returns: v.null(),
   handler: async (ctx, { data }) => {
-    const clerkMembershipId = data.id;
-
-    const membership = await ctx.db
-      .query("organizationMembers")
-      .withIndex("byClerkMembershipId", (q) =>
-        q.eq("clerkMembershipId", clerkMembershipId),
-      )
-      .unique();
+    let membership;
+    if (data.organization?.id && data.public_user_data?.user_id) {
+      const [organization, user] = await Promise.all([
+        ctx.db
+          .query("organizations")
+          .withIndex("byClerkOrgId", (q) =>
+            q.eq("clerkOrgId", data.organization.id),
+          )
+          .unique(),
+        ctx.db
+          .query("users")
+          .withIndex("byClerkId", (q) =>
+            q.eq("clerkId", data.public_user_data.user_id),
+          )
+          .unique(),
+      ]);
+      if (organization && user)
+        membership = await ctx.db
+          .query("organizationMembers")
+          .withIndex("byUserAndOrg", (q) =>
+            q.eq("userId", user._id).eq("organizationId", organization._id),
+          )
+          .unique();
+    } else if (data.id) {
+      membership = await ctx.db
+        .query("organizationMembers")
+        .withIndex("byClerkMembershipId", (q) =>
+          q.eq("clerkMembershipId", data.id),
+        )
+        .unique();
+    }
 
     if (membership) {
       await ctx.db.delete(membership._id);
@@ -343,6 +362,7 @@ export const upsertFromSingleTenant = internalMutation({
   },
   returns: v.union(v.id("organizationMembers"), v.null()),
   handler: async (ctx, args) => {
+    if (await isClerkUserUnavailable(ctx, args.clerkUserId)) return null;
     const user = await ctx.db
       .query("users")
       .withIndex("byClerkId", (q) => q.eq("clerkId", args.clerkUserId))

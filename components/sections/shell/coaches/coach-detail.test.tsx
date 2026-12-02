@@ -14,6 +14,8 @@ import { CoachDetailView } from "./coach-detail";
 
 const state = vi.hoisted(() => ({
   query: vi.fn(),
+  isAdmin: false,
+  deletionError: undefined as "protected_account" | undefined,
   period: undefined as CoachActivityPeriod | undefined,
   summary: { activityCount: 12, totalMinutes: 150 } as
     { activityCount: number; totalMinutes: number } | undefined,
@@ -26,10 +28,11 @@ vi.mock("convex/react", () => ({
       lastName: "Cruz",
       email: "alvin@example.com",
       isActive: true,
+      deletionError: state.deletionError,
     },
     program: { name: "Basketball" },
     position: { name: "Coach" },
-    isAdmin: false,
+    isAdmin: state.isAdmin,
   }),
   useQuery: (
     reference: Parameters<typeof getFunctionName>[0],
@@ -93,6 +96,8 @@ afterEach(() => {
   cleanup();
   vi.restoreAllMocks();
   state.query.mockClear();
+  state.isAdmin = false;
+  state.deletionError = undefined;
   state.period = undefined;
   state.summary = { activityCount: 12, totalMinutes: 150 };
 });
@@ -128,6 +133,19 @@ test("duration waits for the server summary and represents an empty total as zer
   );
   expect(result.getByText("0 min")).toBeTruthy();
   expect(result.queryByText("—")).toBeNull();
+});
+
+test("a cancelled deletion leaves a translated actionable notice", () => {
+  state.isAdmin = true;
+  state.deletionError = "protected_account";
+  const result = view();
+  expect(result.getByRole("alert").textContent).toContain(
+    "Se canceló el borrado",
+  );
+  expect(result.getByRole("alert").textContent).toContain(
+    "Revisa sus permisos",
+  );
+  expect(result.queryByText(messages.detail.deletionQueued)).toBeNull();
 });
 
 test("summary subscribes without a date key or a periodic timer", () => {

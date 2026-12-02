@@ -647,7 +647,7 @@ export const transferOwnership = mutation({
     }
 
     const targetUser = await ctx.db.get(args.targetUserId);
-    if (!targetUser || !targetUser.isActive) {
+    if (!targetUser || !targetUser.isActive || targetUser.deletionPending) {
       throw new Error("Target user not found or inactive");
     }
 

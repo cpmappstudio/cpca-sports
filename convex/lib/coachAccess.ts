@@ -1,7 +1,7 @@
 import type { Doc, Id } from "../_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "../_generated/server";
 import { getCurrentUser } from "./auth";
-import { hasOrgAdminAccess } from "./permissions";
+import { getOrgMembership, hasOrgAdminAccess } from "./permissions";
 
 type Ctx = QueryCtx | MutationCtx;
 
@@ -21,7 +21,11 @@ export async function requireCoachAccess(
   }
 
   const isAdmin = await hasOrgAdminAccess(ctx, user._id, coach.organizationId);
-  if (!isAdmin && coach.userId !== user._id) {
+  if (
+    !isAdmin &&
+    (coach.userId !== user._id ||
+      !(await getOrgMembership(ctx, user._id, coach.organizationId)))
+  ) {
     throw new Error("You do not have access to this coach");
   }
   if (!user.isActive) {

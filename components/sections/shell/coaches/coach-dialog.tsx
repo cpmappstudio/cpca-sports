@@ -1,12 +1,13 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useQuery } from "convex/react";
 import { toast } from "sonner";
 import { useTranslations } from "next-intl";
 import type { Doc, Id } from "@/convex/_generated/dataModel";
 import { api } from "@/convex/_generated/api";
 import type { CoachDetail } from "@/lib/coaches/types";
+import { ROUTES } from "@/lib/navigation/routes";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import {
@@ -56,6 +57,8 @@ export function CoachDialog({
   );
   const [active, setActive] = useState(coach?.user.isActive ?? true);
   const [saving, setSaving] = useState(false);
+  const submitting = useRef(false);
+  const initializedFor = useRef<string | null>(null);
   const t = useTranslations("Coaches.coachDialog");
   const options = useQuery(
     api.coachOptions.listByProgram,
@@ -65,7 +68,13 @@ export function CoachDialog({
     options?.filter((option) => option.kind === "position") ?? [];
 
   useEffect(() => {
-    if (!open) return;
+    if (!open) {
+      initializedFor.current = null;
+      return;
+    }
+    const identity = coach?.coach._id ?? "new";
+    if (initializedFor.current === identity) return;
+    initializedFor.current = identity;
     setProgramId(coach?.coach.programId ?? "");
     setPositionId(coach?.coach.positionId ?? "");
     setActive(coach?.user.isActive ?? true);
@@ -73,6 +82,8 @@ export function CoachDialog({
 
   const submit = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     const form = new FormData(event.currentTarget);
     const image = form.get("image");
     form.set("programId", programId);
@@ -90,8 +101,8 @@ export function CoachDialog({
       }
       const response = await fetch(
         coach
-          ? `/api/organizations/${tenant}/coaches/${coach.coach._id}`
-          : `/api/organizations/${tenant}/coaches`,
+          ? ROUTES.api.coaches.detail(tenant, coach.coach._id)
+          : ROUTES.api.coaches.list(tenant),
         { method: coach ? "PATCH" : "POST", body: form },
       );
       const result = (await response.json()) as {
@@ -106,18 +117,37 @@ export function CoachDialog({
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("saveError"));
     } finally {
+      submitting.current = false;
       setSaving(false);
     }
   };
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className="max-h-[90vh] overflow-y-auto">
+    <Dialog
+      open={open}
+      onOpenChange={(value) => {
+        if (!submitting.current) onOpenChange(value);
+      }}
+    >
+      <DialogContent
+        className="max-h-[90vh] overflow-y-auto"
+        showCloseButton={!saving}
+        onEscapeKeyDown={(event) => {
+          if (saving) event.preventDefault();
+        }}
+        onInteractOutside={(event) => {
+          if (saving) event.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>{coach ? t("editTitle") : t("createTitle")}</DialogTitle>
           <DialogDescription>{t("description")}</DialogDescription>
         </DialogHeader>
-        <form className="space-y-4" onSubmit={submit}>
+        <form
+          key={`${open}:${coach?.coach._id ?? "new"}`}
+          className="space-y-4"
+          onSubmit={submit}
+        >
           <div className="grid gap-4 sm:grid-cols-2">
             <div className="space-y-2">
               <Label htmlFor="firstName">
@@ -154,19 +184,22 @@ export function CoachDialog({
               required
             />
           </div>
-          <div className="space-y-2">
-            <Label htmlFor="password">
-              {coach ? t("newPassword") : t("temporaryPassword")}
-              {!coach ? <span className="text-destructive"> *</span> : null}
-            </Label>
-            <Input
-              id="password"
-              name="password"
-              type="password"
-              minLength={8}
-              required={!coach}
-            />
-          </div>
+          {!coach ? (
+            <div className="space-y-2">
+              <Label htmlFor="password">
+                {t("temporaryPassword")}{" "}
+                <span className="text-destructive">*</span>
+              </Label>
+              <Input
+                id="password"
+                name="password"
+                type="password"
+                autoComplete="new-password"
+                minLength={8}
+                required
+              />
+            </div>
+          ) : null}
           <div className="space-y-2">
             <Label htmlFor="image">{t("image")}</Label>
             <Input

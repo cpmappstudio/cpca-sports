@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { auth, clerkClient } from "@clerk/nextjs/server";
-import { isAdminFromSessionClaims } from "@/lib/auth/roles";
+import { getTenantAccess } from "@/lib/auth/tenant-access";
 import { locales, routing, type Locale } from "@/i18n/routing";
 import { DEFAULT_TENANT_SLUG, isSingleTenantMode } from "@/lib/tenancy/config";
 
@@ -99,7 +99,7 @@ async function requireInvitationAccess(
     if (tenant !== DEFAULT_TENANT_SLUG) {
       throw new InvitationAccessError(404, "Organization not found");
     }
-    if (!isAdminFromSessionClaims(authObject.sessionClaims)) {
+    if (!(await getTenantAccess(tenant)).isAdmin) {
       throw new InvitationAccessError(403, "Forbidden");
     }
 
@@ -111,6 +111,10 @@ async function requireInvitationAccess(
 
   if (!userId) {
     throw new InvitationAccessError(401, "Unauthorized");
+  }
+
+  if (!(await getTenantAccess(tenant)).isAdmin) {
+    throw new InvitationAccessError(403, "Forbidden");
   }
 
   const hasActiveOrgAccess =

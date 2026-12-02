@@ -1,19 +1,17 @@
 import { action, query, internalMutation } from "./_generated/server";
-import { v } from "convex/values";
+import { ConvexError, v } from "convex/values";
 import { clerkClient } from "./clerk";
-import { api, internal } from "./_generated/api";
+import { internal } from "./_generated/api";
 import { DEFAULT_TENANT_SLUG, isSingleTenantMode } from "./lib/tenancy";
-
-type SingleTenantAppRole = "admin" | "member";
-
-type CurrentUserWithMemberships = {
-  clerkId: string;
-  isSuperAdmin: boolean;
-  memberships: Array<{
-    organizationSlug: string;
-    role: "superadmin" | "admin" | "member";
-  }>;
-};
+import {
+  isClerkUserUnavailable,
+  matchesClerkRevision,
+  singleTenantRole,
+} from "./lib/clerkProfile";
+import type { Id } from "./_generated/dataModel";
+import { performRoleChange } from "./clerkAccountChanges";
+import { removeCoachAccount } from "./coachAccounts";
+import { getCurrentUserOrNull } from "./lib/auth";
 
 /**
  * Get the current authenticated user's profile with their organization memberships.
@@ -31,6 +29,9 @@ export const me = query({
       imageUrl: v.optional(v.string()),
       isActive: v.boolean(),
       isSuperAdmin: v.boolean(),
+      deletionPending: v.optional(v.boolean()),
+      clerkUpdatedAt: v.optional(v.number()),
+      deletionError: v.optional(v.literal("protected_account")),
       memberships: v.array(
         v.object({
           organizationId: v.id("organizations"),
@@ -105,19 +106,14 @@ export const getById = query({
       imageUrl: v.optional(v.string()),
       isActive: v.boolean(),
       isSuperAdmin: v.boolean(),
+      deletionPending: v.optional(v.boolean()),
+      clerkUpdatedAt: v.optional(v.number()),
+      deletionError: v.optional(v.literal("protected_account")),
     }),
     v.null(),
   ),
   handler: async (ctx, args) => {
-    const identity = await ctx.auth.getUserIdentity();
-    if (!identity) {
-      return null;
-    }
-
-    const currentUser = await ctx.db
-      .query("users")
-      .withIndex("byClerkId", (q) => q.eq("clerkId", identity.subject))
-      .unique();
+    const currentUser = await getCurrentUserOrNull(ctx);
     if (!currentUser) {
       return null;
     }
@@ -159,15 +155,16 @@ export const getById = query({
  * Reads isSuperAdmin from Clerk's publicMetadata.
  */
 export const upsertFromClerk = internalMutation({
-  args: { data: v.any() },
+  args: { data: v.any(), revision: v.optional(v.number()) },
   returns: v.union(v.id("users"), v.null()),
-  handler: async (ctx, { data }) => {
+  handler: async (ctx, { data, revision }): Promise<Id<"users"> | null> => {
     const clerkId = data.id;
-    const tombstone = await ctx.db
-      .query("clerkUserTombstones")
-      .withIndex("byClerkId", (q) => q.eq("clerkId", clerkId))
-      .unique();
-    if (tombstone) return null;
+    if (
+      revision !== undefined &&
+      !(await matchesClerkRevision(ctx, `user:${clerkId}`, revision))
+    )
+      return null;
+    if (await isClerkUserUnavailable(ctx, clerkId)) return null;
 
     const primaryEmail = data.email_addresses?.find(
       (item: { id?: string }) => item.id === data.primary_email_address_id,
@@ -190,6 +187,13 @@ export const upsertFromClerk = internalMutation({
       .unique();
 
     if (existingUser) {
+      if (
+        existingUser.clerkUpdatedAt !== undefined &&
+        (data.updated_at === undefined ||
+          existingUser.clerkUpdatedAt > data.updated_at)
+      ) {
+        return null;
+      }
       await ctx.db.patch(existingUser._id, {
         email,
         firstName,
@@ -197,19 +201,33 @@ export const upsertFromClerk = internalMutation({
         imageUrl,
         isActive,
         isSuperAdmin,
+        ...(data.updated_at !== undefined && {
+          clerkUpdatedAt: data.updated_at,
+        }),
       });
-      return existingUser._id;
     }
 
-    const userId = await ctx.db.insert("users", {
-      clerkId,
-      email,
-      firstName,
-      lastName,
-      imageUrl,
-      isActive,
-      isSuperAdmin,
-    });
+    const userId =
+      existingUser?._id ??
+      (await ctx.db.insert("users", {
+        clerkId,
+        email,
+        firstName,
+        lastName,
+        imageUrl,
+        isActive,
+        isSuperAdmin,
+        ...(data.updated_at !== undefined && {
+          clerkUpdatedAt: data.updated_at,
+        }),
+      }));
+    if (isSingleTenantMode()) {
+      await ctx.runMutation(internal.members.upsertFromSingleTenant, {
+        clerkUserId: clerkId,
+        organizationSlug: DEFAULT_TENANT_SLUG,
+        role: singleTenantRole(data),
+      });
+    }
     return userId;
   },
 });
@@ -248,20 +266,6 @@ export const deactivateUser = internalMutation({
   },
 });
 
-function hasAdminAccessForOrg(
-  user: CurrentUserWithMemberships,
-  organizationSlug: string,
-): boolean {
-  if (user.isSuperAdmin) {
-    return true;
-  }
-
-  const membership = user.memberships.find(
-    (item) => item.organizationSlug === organizationSlug,
-  );
-  return membership?.role === "admin" || membership?.role === "superadmin";
-}
-
 /**
  * Update a user's role in single-tenant mode by writing to Clerk publicMetadata.
  * Convex membership is updated immediately to keep the UI in sync.
@@ -273,50 +277,15 @@ export const setSingleTenantRole = action({
     role: v.union(v.literal("admin"), v.literal("member")),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    if (!isSingleTenantMode()) {
-      throw new Error("Single-tenant role updates are not enabled");
-    }
-
-    if (args.organizationSlug !== DEFAULT_TENANT_SLUG) {
-      throw new Error("Organization not found");
-    }
-
-    const currentUser = await ctx.runQuery(api.users.me, {});
-    if (!currentUser) {
-      throw new Error("Unauthorized");
-    }
-
-    if (!hasAdminAccessForOrg(currentUser, args.organizationSlug)) {
-      throw new Error("Forbidden");
-    }
-
-    if (currentUser.clerkId === args.clerkUserId) {
-      throw new Error("You cannot change your own role");
-    }
-
-    const targetUser = await clerkClient.users.getUser(args.clerkUserId);
-    const targetRole = targetUser.publicMetadata?.role;
-    const isTargetSuperAdmin =
-      targetUser.publicMetadata?.isSuperAdmin === true ||
-      targetRole === "superadmin" ||
-      targetRole === "org:superadmin";
-    if (isTargetSuperAdmin) {
-      throw new Error("Cannot update role for a SuperAdmin");
-    }
-
-    await clerkClient.users.updateUserMetadata(args.clerkUserId, {
-      publicMetadata: {
-        ...(targetUser.publicMetadata ?? {}),
-        role: args.role as SingleTenantAppRole,
+  handler: async (ctx, args): Promise<null> => {
+    const changeId = await ctx.runMutation(
+      internal.clerkAccountChanges.beginMemberChange,
+      {
+        ...args,
+        kind: "role",
       },
-    });
-
-    await ctx.runMutation(internal.members.upsertFromSingleTenant, {
-      clerkUserId: args.clerkUserId,
-      organizationSlug: args.organizationSlug,
-      role: args.role,
-    });
+    );
+    await performRoleChange(ctx, changeId, 0);
 
     return null;
   },
@@ -332,44 +301,54 @@ export const deleteSingleTenantUser = action({
     clerkUserId: v.string(),
   },
   returns: v.null(),
-  handler: async (ctx, args) => {
-    if (!isSingleTenantMode()) {
-      throw new Error("Single-tenant user deletion is not enabled");
-    }
-
-    if (args.organizationSlug !== DEFAULT_TENANT_SLUG) {
-      throw new Error("Organization not found");
-    }
-
-    const currentUser = await ctx.runQuery(api.users.me, {});
-    if (!currentUser) {
-      throw new Error("Unauthorized");
-    }
-
-    if (!hasAdminAccessForOrg(currentUser, args.organizationSlug)) {
-      throw new Error("Forbidden");
-    }
-
-    if (currentUser.clerkId === args.clerkUserId) {
-      throw new Error("You cannot delete your own account");
-    }
-
-    const targetUser = await clerkClient.users.getUser(args.clerkUserId);
-    const targetRole = targetUser.publicMetadata?.role;
-    const isTargetSuperAdmin =
-      targetUser.publicMetadata?.isSuperAdmin === true ||
-      targetRole === "superadmin" ||
-      targetRole === "org:superadmin";
-    if (isTargetSuperAdmin) {
-      throw new Error("Cannot delete a SuperAdmin");
-    }
-
-    await clerkClient.users.deleteUser(args.clerkUserId);
-
-    await ctx.runMutation(internal.users.deactivateUser, {
+  handler: async (ctx, args): Promise<null> => {
+    if (!isSingleTenantMode() || args.organizationSlug !== DEFAULT_TENANT_SLUG)
+      throw new ConvexError("Single-tenant user deletion is not enabled");
+    const coachId = await ctx.runQuery(internal.coaches.findProvisioned, {
       clerkId: args.clerkUserId,
     });
+    if (coachId) {
+      const result = await removeCoachAccount(ctx, {
+        organizationSlug: args.organizationSlug,
+        coachId,
+      });
+      if (!result.deleted)
+        throw new ConvexError({
+          status: 503,
+          message: "Account deletion is pending and will retry automatically.",
+        });
+      return null;
+    }
+    const changeId = await ctx.runMutation(
+      internal.clerkAccountChanges.beginMemberChange,
+      {
+        ...args,
+        kind: "deleteUser",
+      },
+    );
+    try {
+      const targetUser = await clerkClient.users.getUser(args.clerkUserId);
+      const targetRole = targetUser.publicMetadata?.role;
+      const isTargetSuperAdmin =
+        targetUser.publicMetadata?.isSuperAdmin === true ||
+        targetRole === "superadmin" ||
+        targetRole === "org:superadmin";
+      if (isTargetSuperAdmin) {
+        throw new Error("Cannot delete a SuperAdmin");
+      }
 
-    return null;
+      await clerkClient.users.deleteUser(args.clerkUserId);
+
+      await ctx.runMutation(internal.users.deactivateUser, {
+        clerkId: args.clerkUserId,
+      });
+
+      return null;
+    } finally {
+      await ctx.runMutation(internal.clerkAccountChanges.complete, {
+        changeId,
+        attempt: 0,
+      });
+    }
   },
 });

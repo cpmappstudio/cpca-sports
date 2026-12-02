@@ -19,6 +19,14 @@ export const ROUTES = {
     organizations: "/organizations",
   },
 
+  api: {
+    coaches: {
+      list: (orgSlug: string) => `/api/organizations/${orgSlug}/coaches`,
+      detail: (orgSlug: string, coachId: string) =>
+        `/api/organizations/${orgSlug}/coaches/${coachId}`,
+    },
+  },
+
   tenant: {
     auth: {
       signIn: (orgSlug: string) => `/${orgSlug}/sign-in`,

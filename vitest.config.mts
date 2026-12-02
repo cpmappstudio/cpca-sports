@@ -8,6 +8,7 @@ export default defineConfig({
     include: [
       "convex/**/*.test.ts",
       "lib/**/*.test.ts",
+      "hooks/**/*.test.ts",
       "components/**/*.test.tsx",
     ],
   },

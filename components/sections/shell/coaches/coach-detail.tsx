@@ -13,6 +13,7 @@ import {
   ArchiveRestore,
   CalendarCheck,
   Edit,
+  KeyRound,
   Mail,
   MoreVertical,
   Trash2,
@@ -42,6 +43,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { CoachDialog } from "./coach-dialog";
+import { CoachPasswordDialog } from "./coach-password-dialog";
 import { CoachActivities } from "./coach-activities";
 import type { CoachActivityPeriodSelection } from "@/lib/coaches/types";
 import { CoachActivityMetrics } from "./coach-activity-metrics";
@@ -60,6 +62,7 @@ export function CoachDetailView({
   const detail = usePreloadedQuery(preloadedCoach);
   const router = useRouter();
   const [coachDialog, setCoachDialog] = useState(false);
+  const [passwordDialog, setPasswordDialog] = useState(false);
   const [deleteCoachOpen, setDeleteCoachOpen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [periodSelection, setPeriodSelection] =
@@ -108,11 +111,15 @@ export function CoachDetailView({
     setDeleting(true);
     try {
       const response = await fetch(
-        `/api/organizations/${tenant}/coaches/${detail.coach._id}`,
+        ROUTES.api.coaches.detail(tenant, detail.coach._id),
         { method: "DELETE" },
       );
-      const result = (await response.json()) as { error?: string };
+      const result = (await response.json()) as {
+        error?: string;
+        deleted?: boolean;
+      };
       if (!response.ok) throw new Error(result.error || t("deleteError"));
+      if (!result.deleted) toast.info(t("deletionQueued"));
       router.replace(ROUTES.org.coaches.list(tenant));
     } catch (error) {
       toast.error(error instanceof Error ? error.message : t("deleteError"));
@@ -125,7 +132,7 @@ export function CoachDetailView({
       form.set("intent", "status");
       form.set("isActive", String(value === "active"));
       const response = await fetch(
-        `/api/organizations/${tenant}/coaches/${detail.coach._id}`,
+        ROUTES.api.coaches.detail(tenant, detail.coach._id),
         { method: "PATCH", body: form },
       );
       const result = (await response.json()) as { error?: string };
@@ -191,6 +198,7 @@ export function CoachDetailView({
               {detail.isAdmin ? (
                 <Select
                   value={detail.user.isActive ? "active" : "inactive"}
+                  disabled={detail.user.deletionPending}
                   onValueChange={(value) => void updateStatus(value)}
                 >
                   <SelectTrigger size="sm" className="w-28">
@@ -215,9 +223,19 @@ export function CoachDetailView({
                     </Button>
                   </DropdownMenuTrigger>
                   <DropdownMenuContent align="end">
-                    <DropdownMenuItem onClick={() => setCoachDialog(true)}>
+                    <DropdownMenuItem
+                      disabled={detail.user.deletionPending}
+                      onClick={() => setCoachDialog(true)}
+                    >
                       <Edit />
                       {t("edit")}
+                    </DropdownMenuItem>
+                    <DropdownMenuItem
+                      disabled={detail.user.deletionPending}
+                      onClick={() => setPasswordDialog(true)}
+                    >
+                      <KeyRound />
+                      {t("changePassword")}
                     </DropdownMenuItem>
                     <DropdownMenuItem onClick={() => void toggleArchive()}>
                       {detail.coach.isArchived ? (
@@ -271,11 +289,23 @@ export function CoachDetailView({
             inPeriod={periodSelection.range !== null}
           />
         </header>
+        {detail.user.deletionPending && !detail.user.deletionError ? (
+          <p role="status" className="text-sm text-muted-foreground">
+            {t("deletionQueued")}
+          </p>
+        ) : null}
+        {detail.isAdmin && detail.user.deletionError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {t("deletionRefused")}
+          </p>
+        ) : null}
         <CoachActivities
           key={detail.coach._id}
           coach={coachIdentity}
           coachId={detail.coach._id}
-          isArchived={detail.coach.isArchived}
+          isArchived={
+            detail.coach.isArchived || Boolean(detail.user.deletionPending)
+          }
           isAdmin={detail.isAdmin}
           periodSelection={periodSelection}
           onPeriodChange={setPeriodSelection}
@@ -295,6 +325,12 @@ export function CoachDetailView({
         tenant={tenant}
         programs={programs}
         coach={detail}
+      />
+      <CoachPasswordDialog
+        open={passwordDialog}
+        onOpenChange={setPasswordDialog}
+        tenant={tenant}
+        coachId={detail.coach._id}
       />
       <DestructiveConfirmationDialog
         open={deleteCoachOpen}

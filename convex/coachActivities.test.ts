@@ -20,6 +20,7 @@ import {
 } from "./lib/coachActivityTime";
 
 const modules = import.meta.glob("./**/*.ts");
+vi.mock("./clerk", () => ({ clerkClient: {} }));
 const now = Date.parse("2026-11-06T15:00:00Z");
 beforeEach(() => {
   vi.useFakeTimers();
@@ -215,6 +216,20 @@ async function setup() {
     legacy,
     existingOpen,
   };
+}
+
+async function deleteCoachLocally(f: Awaited<ReturnType<typeof setup>>) {
+  const jobId = await f.admin.mutation(internal.coachAccountDeletions.begin, {
+    coachId: f.coachId,
+    organizationSlug: "school",
+  });
+  await f.t.mutation(internal.coachAccountDeletions.confirmClerkDeletion, {
+    jobId,
+    attempt: 0,
+  });
+  return await f.t.mutation(internal.coachAccountDeletions.deleteLocal, {
+    jobId,
+  });
 }
 
 async function timeEdit(
@@ -866,9 +881,7 @@ test("deleting a coach also cleans up adjustment histories in bounded batches", 
     for (let i = 0; i < 101; i++)
       await ctx.db.insert("coachActivityTimeAdjustments", data);
   });
-  expect(
-    await f.admin.mutation(api.coaches.deleteLocal, { coachId: f.coachId }),
-  ).toBe(true);
+  expect(await deleteCoachLocally(f)).toBe(true);
   await f.t.finishAllScheduledFunctions(() => vi.runAllTimers());
   expect(
     await f.t.run((ctx) =>
@@ -1668,9 +1681,7 @@ test("deleting a coach removes entry and exit photos from all their activities",
     imageStorageId: await f.image(),
   });
   const record = (await f.get(id))!;
-  expect(
-    await f.admin.mutation(api.coaches.deleteLocal, { coachId: f.coachId }),
-  ).toBe(true);
+  expect(await deleteCoachLocally(f)).toBe(true);
   expect(await f.t.run((ctx) => ctx.db.get("coachActivities", id))).toBeNull();
   expect(
     await f.t.run((ctx) =>

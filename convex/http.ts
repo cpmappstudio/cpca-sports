@@ -8,91 +8,17 @@ import { Webhook } from "svix";
 import { WebhookEvent } from "@clerk/backend";
 import { internal } from "./_generated/api";
 import { clerkClient } from "./clerk";
-import { DEFAULT_TENANT_SLUG, isSingleTenantMode } from "./lib/tenancy";
+import {
+  isClerkResourceNotFound,
+  reconcileClerkUser,
+  reconcileClerkMembership,
+} from "./lib/clerkProfile";
+import { isSingleTenantMode } from "./lib/tenancy";
 
 // Centralized webhook endpoint paths
 const CLERK_WEBHOOK_PATH = "/clerk-webhook";
 const SQUARE_WEBHOOK_PATH = "/square-webhook";
 const SINGLE_TENANT_MODE = isSingleTenantMode();
-
-type SingleTenantResolvedRole = "superadmin" | "admin" | "member";
-
-function normalizeSingleTenantMetadataRole(
-  role: unknown,
-): "admin" | "member" | null {
-  if (role === "admin" || role === "member") {
-    return role;
-  }
-  if (role === "org:admin" || role === "org:superadmin") {
-    return "admin";
-  }
-  if (role === "org:member") {
-    return "member";
-  }
-  return null;
-}
-
-function metadataRoleFromResolvedRole(
-  role: SingleTenantResolvedRole,
-): "admin" | "member" {
-  return role === "superadmin" || role === "admin" ? "admin" : "member";
-}
-
-async function ensureSingleTenantMetadataRole(
-  data: {
-    id: string;
-    public_metadata?: {
-      role?: unknown;
-      isSuperAdmin?: unknown;
-      [key: string]: unknown;
-    };
-  },
-  resolvedRole: SingleTenantResolvedRole,
-) {
-  const normalizedCurrentRole = normalizeSingleTenantMetadataRole(
-    data.public_metadata?.role,
-  );
-  const desiredRole =
-    normalizedCurrentRole ?? metadataRoleFromResolvedRole(resolvedRole);
-  const hasCanonicalRole = data.public_metadata?.role === desiredRole;
-
-  if (hasCanonicalRole) {
-    return;
-  }
-
-  await clerkClient.users.updateUserMetadata(data.id, {
-    publicMetadata: {
-      ...(data.public_metadata ?? {}),
-      role: desiredRole,
-    },
-  });
-}
-
-function resolveSingleTenantRole(data: {
-  public_metadata?: {
-    role?: unknown;
-    isSuperAdmin?: unknown;
-  };
-}): SingleTenantResolvedRole {
-  // SuperAdmin is a separate flag and must always win, regardless of `role`.
-  // Otherwise normalizing `role` (e.g. superadmin -> admin) can unintentionally downgrade
-  // the app membership when a user updates their profile (photo/name/etc).
-  if (data.public_metadata?.isSuperAdmin === true) {
-    return "superadmin";
-  }
-
-  const role = data.public_metadata?.role;
-  if (role === "superadmin" || role === "org:superadmin") {
-    return "superadmin";
-  }
-  if (role === "admin" || role === "org:admin") {
-    return "admin";
-  }
-  if (role === "member" || role === "org:member") {
-    return "member";
-  }
-  return "member";
-}
 
 const handleClerkWebhook = httpAction(async (ctx, request) => {
   const event = await validateClerkRequest(request);
@@ -106,38 +32,17 @@ const handleClerkWebhook = httpAction(async (ctx, request) => {
       case "user.created":
       case "user.updated": {
         // Retries can arrive after newer role changes or after pending signup was cleared.
-        const currentUser = await clerkClient.users.getUser(event.data.id);
-        const data = {
-          id: currentUser.id,
-          first_name: currentUser.firstName,
-          last_name: currentUser.lastName,
-          image_url: currentUser.imageUrl,
-          primary_email_address_id: currentUser.primaryEmailAddressId,
-          email_addresses: currentUser.emailAddresses.map(
-            ({ id, emailAddress }) => ({
-              id,
-              email_address: emailAddress,
-            }),
-          ),
-          public_metadata: currentUser.publicMetadata,
-          banned: currentUser.banned,
-          locked: currentUser.locked,
-        };
-        const resolvedRole = resolveSingleTenantRole(data);
-        const userId = await ctx.runMutation(internal.users.upsertFromClerk, {
-          data,
-        });
-        if (!userId) break;
-
-        if (SINGLE_TENANT_MODE) {
-          await ensureSingleTenantMetadataRole(data, resolvedRole);
-          await ctx.runMutation(internal.members.upsertFromSingleTenant, {
-            clerkUserId: event.data.id,
-            organizationSlug: DEFAULT_TENANT_SLUG,
-            role: resolvedRole,
+        let currentUser;
+        try {
+          currentUser = await reconcileClerkUser(ctx, event.data.id);
+        } catch (error) {
+          if (!isClerkResourceNotFound(error)) throw error;
+          await ctx.runMutation(internal.users.deactivateUser, {
+            clerkId: event.data.id,
           });
           break;
         }
+        if (!currentUser || SINGLE_TENANT_MODE) break;
 
         const pendingOrgSlug =
           currentUser.unsafeMetadata.pendingOrganizationSlug;
@@ -173,19 +78,7 @@ const handleClerkWebhook = httpAction(async (ctx, request) => {
               if (!membership) throw error;
             }
           }
-          await ctx.runMutation(internal.members.upsertFromClerk, {
-            data: {
-              id: membership.id,
-              role: membership.role,
-              public_user_data: { user_id: event.data.id },
-              organization: {
-                id: organization.id,
-                name: organization.name,
-                slug: organization.slug,
-                image_url: organization.imageUrl,
-              },
-            },
-          });
+          await reconcileClerkMembership(ctx, organization.id, event.data.id);
           await clerkClient.users.updateUserMetadata(event.data.id, {
             unsafeMetadata: { pendingOrganizationSlug: null },
           });
@@ -240,22 +133,17 @@ const handleClerkWebhook = httpAction(async (ctx, request) => {
       // Organization membership events
       case "organizationMembership.created":
       case "organizationMembership.updated":
+      case "organizationMembership.deleted": {
         if (SINGLE_TENANT_MODE) {
           break;
         }
-        await ctx.runMutation(internal.members.upsertFromClerk, {
-          data: event.data,
-        });
+        await reconcileClerkMembership(
+          ctx,
+          event.data.organization.id,
+          event.data.public_user_data.user_id,
+        );
         break;
-
-      case "organizationMembership.deleted":
-        if (SINGLE_TENANT_MODE) {
-          break;
-        }
-        await ctx.runMutation(internal.members.deleteFromClerk, {
-          data: event.data,
-        });
-        break;
+      }
     }
 
     return new Response(JSON.stringify({ success: true }), {

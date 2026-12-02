@@ -45,10 +45,11 @@ function deliver(
   t: ReturnType<typeof convexTest>,
   type = "user.created",
   publicMetadata = {},
+  dataOverride?: Record<string, unknown>,
 ) {
   const payload = JSON.stringify({
     type,
-    data: {
+    data: dataOverride ?? {
       id: "new_customer",
       first_name: "New",
       last_name: "Customer",
@@ -87,7 +88,21 @@ function mockOrganization() {
     imageUrl: "https://example.com/school.png",
   });
   clerk.organizations.getOrganizationMembershipList.mockImplementation(
-    async () => ({ data: memberships }),
+    async () => ({
+      data: memberships.map((membership) => ({
+        ...membership,
+        organization: {
+          id: "org_school",
+          slug: "school",
+          name: "School",
+          imageUrl: "",
+        },
+        publicUserData: {
+          userId: "new_customer",
+          identifier: "customer@example.com",
+        },
+      })),
+    }),
   );
   clerk.organizations.createOrganizationMembership.mockImplementation(
     async () => {
@@ -158,7 +173,7 @@ test("a concurrent delivery that created the remote membership can still finish 
   ).toHaveLength(1);
 });
 
-test("single-tenant metadata failure is retried and repeated sync preserves the superadmin role", async () => {
+test("single-tenant sync preserves the superadmin role without writing back to Clerk metadata", async () => {
   vi.stubEnv("TENANCY_MODE", "single");
   vi.stubEnv("DEFAULT_TENANT_SLUG", "school");
   clerk.users.getUser.mockResolvedValue({
@@ -166,13 +181,10 @@ test("single-tenant metadata failure is retried and repeated sync preserves the 
     publicMetadata: { isSuperAdmin: true },
     unsafeMetadata: {},
   });
-  clerk.users.updateUserMetadata.mockRejectedValueOnce(
-    new Error("Temporary API failure"),
-  );
   const t = convexTest(schema, modules);
   expect(
     (await deliver(t, "user.created", { isSuperAdmin: true })).status,
-  ).toBe(500);
+  ).toBe(200);
   expect(
     (await deliver(t, "user.created", { isSuperAdmin: true })).status,
   ).toBe(200);
@@ -185,6 +197,7 @@ test("single-tenant metadata failure is retried and repeated sync preserves the 
   expect(
     clerk.organizations.createOrganizationMembership,
   ).not.toHaveBeenCalled();
+  expect(clerk.users.updateUserMetadata).not.toHaveBeenCalled();
 });
 
 test("an invalid signature is rejected before any Clerk API call", async () => {
@@ -254,4 +267,182 @@ test("cleared Clerk profile fields do not fall back to data in an old event", as
     email: "user_new_customer@temp.clerk",
   });
   expect(users[0].imageUrl).toBeUndefined();
+});
+
+test.each([100, 200])(
+  "overlapping user webhooks cannot restore admin from updatedAt=%s",
+  async (olderUpdatedAt) => {
+    vi.stubEnv("TENANCY_MODE", "single");
+    vi.stubEnv("DEFAULT_TENANT_SLUG", "school");
+    const t = convexTest(schema, modules);
+    let release!: (value: unknown) => void;
+    let entered!: () => void;
+    const hasEntered = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const snapshot = new Promise((resolve) => {
+      release = resolve;
+    });
+    clerk.users.getUser
+      .mockImplementationOnce(() => {
+        entered();
+        return snapshot;
+      })
+      .mockResolvedValue({
+        ...currentProfile,
+        updatedAt: 200,
+        publicMetadata: { role: "member" },
+        unsafeMetadata: {},
+      });
+    const older = deliver(t, "user.updated");
+    await hasEntered;
+    expect((await deliver(t, "user.updated")).status).toBe(200);
+    release({
+      ...currentProfile,
+      updatedAt: olderUpdatedAt,
+      publicMetadata: { role: "admin" },
+      unsafeMetadata: {},
+    });
+    expect((await older).status).toBe(200);
+    expect(
+      await t.run((ctx) => ctx.db.query("organizationMembers").unique()),
+    ).toMatchObject({ role: "member" });
+    expect(clerk.users.updateUserMetadata).not.toHaveBeenCalled();
+  },
+);
+
+test("an in-flight membership snapshot cannot undo a completed revocation", async () => {
+  const t = convexTest(schema, modules);
+  const data = {
+    id: "membership",
+    role: "org:member",
+    public_user_data: {
+      user_id: "new_customer",
+      identifier: "customer@example.com",
+    },
+    organization: { id: "org_school", name: "School", slug: "school" },
+  };
+  const { internal } = await import("./_generated/api");
+  await t.mutation(internal.members.upsertFromClerk, { data });
+  let release!: (value: unknown) => void;
+  let entered!: () => void;
+  const hasEntered = new Promise<void>((resolve) => {
+    entered = resolve;
+  });
+  const snapshot = new Promise((resolve) => {
+    release = resolve;
+  });
+  clerk.organizations.getOrganizationMembershipList
+    .mockImplementationOnce(() => {
+      entered();
+      return snapshot;
+    })
+    .mockResolvedValue({ data: [] });
+  const older = deliver(t, "organizationMembership.created", {}, data);
+  await hasEntered;
+  expect(
+    (await deliver(t, "organizationMembership.deleted", {}, data)).status,
+  ).toBe(200);
+  release({
+    data: [
+      {
+        id: "membership",
+        role: "org:member",
+        organization: {
+          id: "org_school",
+          name: "School",
+          slug: "school",
+          imageUrl: "",
+        },
+        publicUserData: {
+          userId: "new_customer",
+          identifier: "customer@example.com",
+        },
+      },
+    ],
+  });
+  expect((await older).status).toBe(200);
+  expect(
+    await t.run((ctx) => ctx.db.query("organizationMembers").collect()),
+  ).toEqual([]);
+});
+
+test("late membership creation and update events cannot restore revoked access", async () => {
+  const t = convexTest(schema, modules);
+  const data = {
+    id: "old_membership",
+    role: "org:member",
+    public_user_data: {
+      user_id: "new_customer",
+      identifier: "customer@example.com",
+    },
+    organization: { id: "org_school", name: "School", slug: "school" },
+  };
+  const { internal } = await import("./_generated/api");
+  await t.mutation(internal.members.upsertFromClerk, { data });
+  clerk.organizations.getOrganizationMembershipList.mockResolvedValue({
+    data: [],
+  });
+  expect(
+    (await deliver(t, "organizationMembership.created", {}, data)).status,
+  ).toBe(200);
+  expect(
+    (await deliver(t, "organizationMembership.updated", {}, data)).status,
+  ).toBe(200);
+  expect(
+    await t.run((ctx) => ctx.db.query("organizationMembers").collect()),
+  ).toEqual([]);
+});
+
+test("an old membership deletion keeps the replacement's current identity and role", async () => {
+  const t = convexTest(schema, modules);
+  const data = {
+    id: "old_membership",
+    role: "org:member",
+    public_user_data: {
+      user_id: "new_customer",
+      identifier: "customer@example.com",
+    },
+    organization: { id: "org_school", name: "School", slug: "school" },
+  };
+  const { internal } = await import("./_generated/api");
+  await t.mutation(internal.members.upsertFromClerk, { data });
+  clerk.organizations.getOrganizationMembershipList.mockResolvedValue({
+    data: [
+      {
+        id: "current_membership",
+        role: "org:admin",
+        organization: {
+          id: "org_school",
+          name: "School",
+          slug: "school",
+          imageUrl: "",
+        },
+        publicUserData: { userId: "new_customer" },
+      },
+    ],
+  });
+  expect(
+    (await deliver(t, "organizationMembership.deleted", {}, data)).status,
+  ).toBe(200);
+  expect(
+    await t.run((ctx) => ctx.db.query("organizationMembers").collect()),
+  ).toMatchObject([{ clerkMembershipId: "current_membership", role: "admin" }]);
+});
+
+test("replaying a user event after Clerk deletion is acknowledged without resurrecting the account", async () => {
+  const t = convexTest(schema, modules);
+  clerk.users.getUser.mockRejectedValueOnce({ status: 404 });
+  expect((await deliver(t)).status).toBe(200);
+  clerk.users.getUser.mockResolvedValue({
+    ...currentProfile,
+    unsafeMetadata: {},
+  });
+  expect((await deliver(t)).status).toBe(200);
+  expect(await t.run((ctx) => ctx.db.query("users").collect())).toEqual([]);
+  expect(
+    await t.run((ctx) => ctx.db.query("clerkUserTombstones").unique()),
+  ).toMatchObject({
+    clerkId: "new_customer",
+  });
 });

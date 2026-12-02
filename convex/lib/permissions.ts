@@ -29,7 +29,10 @@ export async function hasOrgAdminAccess(
 ): Promise<boolean> {
   // Check global superadmin first
   const user = await ctx.db.get(userId);
-  if (user?.isSuperAdmin) {
+  if (!user?.isActive || user.deletionPending) {
+    return false;
+  }
+  if (user.isSuperAdmin) {
     return true;
   }
 

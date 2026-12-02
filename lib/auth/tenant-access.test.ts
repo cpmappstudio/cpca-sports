@@ -53,7 +53,7 @@ test.each([false, true])(
   },
 );
 
-test("single-tenant access still requires canonical slug and server-managed role claims", async () => {
+test("single-tenant access uses synchronized permissions, not stale claims, and requires the canonical slug", async () => {
   state.single = true;
   state.me.mockResolvedValue({
     isActive: true,
@@ -62,8 +62,8 @@ test("single-tenant access still requires canonical slug and server-managed role
   });
   state.claims = {};
   expect(await getTenantAccess("school")).toEqual({
-    hasAccess: false,
-    isAdmin: false,
+    hasAccess: true,
+    isAdmin: true,
   });
   state.claims = { metadata: { isSuperAdmin: true } };
   expect(await getTenantAccess("school")).toEqual({
@@ -76,6 +76,19 @@ test("single-tenant access still requires canonical slug and server-managed role
   });
   state.me.mockResolvedValue({
     isActive: false,
+    isSuperAdmin: true,
+    memberships: [],
+  });
+  expect(await getTenantAccess("school")).toEqual({
+    hasAccess: false,
+    isAdmin: false,
+  });
+});
+
+test("a pending account remains blocked even after its profile becomes active during reconciliation", async () => {
+  state.me.mockResolvedValue({
+    isActive: true,
+    deletionPending: true,
     isSuperAdmin: true,
     memberships: [],
   });

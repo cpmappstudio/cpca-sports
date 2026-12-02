@@ -2,6 +2,11 @@ import { defineSchema, defineTable } from "convex/server";
 import { activityListingValidator } from "./lib/coachActivityListing";
 import { activityTimeAdjustmentFields } from "./lib/coachActivityAdjustments";
 import { administrativeClosureValidator } from "./lib/coachActivityClosure";
+import {
+  clerkAccountChangeFields,
+  coachCreationFields,
+  coachDeletionFields,
+} from "./lib/accountJobs";
 import { v } from "convex/values";
 
 const orgMemberRole = v.union(
@@ -82,6 +87,9 @@ export default defineSchema({
     imageUrl: v.optional(v.string()),
     isActive: v.boolean(),
     isSuperAdmin: v.boolean(),
+    deletionPending: v.optional(v.boolean()),
+    deletionError: v.optional(v.literal("protected_account")),
+    clerkUpdatedAt: v.optional(v.number()),
   })
     .index("byClerkId", ["clerkId"])
     .index("byEmail", ["email"])
@@ -91,6 +99,18 @@ export default defineSchema({
     clerkId: v.string(),
     deletedAt: v.number(),
   }).index("byClerkId", ["clerkId"]),
+
+  clerkSyncRevisions: defineTable({
+    key: v.string(),
+    revision: v.number(),
+  }).index("by_key", ["key"]),
+
+  clerkAccountChanges: defineTable(clerkAccountChangeFields).index(
+    "by_clerkId",
+    ["clerkId"],
+  ),
+
+  coachAccountCreations: defineTable(coachCreationFields),
 
   organizations: defineTable({
     clerkOrgId: v.string(),
@@ -189,6 +209,10 @@ export default defineSchema({
     .index("byUserAndOrganization", ["userId", "organizationId"])
     .index("byProgram", ["programId"])
     .index("byPosition", ["positionId"]),
+
+  coachAccountDeletions: defineTable(coachDeletionFields).index("by_clerkId", [
+    "clerkId",
+  ]),
 
   coachActivityTimeAdjustments: defineTable({
     ...activityTimeAdjustmentFields,

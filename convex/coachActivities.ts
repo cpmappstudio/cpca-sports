@@ -139,6 +139,9 @@ function findOpenActivity(ctx: QueryCtx | MutationCtx, coachId: Id<"coaches">) {
 }
 
 async function assertCanCheckIn(ctx: MutationCtx, coach: Doc<"coaches">) {
+  const user = await ctx.db.get("users", coach.userId);
+  if (user?.deletionPending)
+    throw new ConvexError("This account is being deleted");
   if (coach.isArchived)
     throw new ConvexError("Archived coaches cannot add activities");
   if (await findOpenActivity(ctx, coach._id))

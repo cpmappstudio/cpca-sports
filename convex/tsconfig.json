@@ -1,0 +1,11 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "target": "ESNext",
+    "lib": ["ES2023", "dom"],
+    "forceConsistentCasingInFileNames": true,
+    "incremental": false
+  },
+  "include": ["./**/*.ts"],
+  "exclude": ["./_generated", "./**/*.test.ts"]
+}

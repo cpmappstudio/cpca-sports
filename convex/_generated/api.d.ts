@@ -10,6 +10,11 @@
 
 import type * as applications from "../applications.js";
 import type * as clerk from "../clerk.js";
+import type * as clerkAccountChanges from "../clerkAccountChanges.js";
+import type * as clerkSync from "../clerkSync.js";
+import type * as coachAccountCreations from "../coachAccountCreations.js";
+import type * as coachAccountDeletions from "../coachAccountDeletions.js";
+import type * as coachAccounts from "../coachAccounts.js";
 import type * as coachActivities from "../coachActivities.js";
 import type * as coachActivityAdjustments from "../coachActivityAdjustments.js";
 import type * as coachActivityMigrations from "../coachActivityMigrations.js";
@@ -25,6 +30,7 @@ import type * as files from "../files.js";
 import type * as formTemplates from "../formTemplates.js";
 import type * as http from "../http.js";
 import type * as legacyMigration from "../legacyMigration.js";
+import type * as lib_accountJobs from "../lib/accountJobs.js";
 import type * as lib_applicationDefaults from "../lib/applicationDefaults.js";
 import type * as lib_applicationDocuments from "../lib/applicationDocuments.js";
 import type * as lib_applicationSnapshots from "../lib/applicationSnapshots.js";
@@ -32,7 +38,9 @@ import type * as lib_applicationSummary from "../lib/applicationSummary.js";
 import type * as lib_applicationTable from "../lib/applicationTable.js";
 import type * as lib_auth from "../lib/auth.js";
 import type * as lib_auth_types from "../lib/auth_types.js";
+import type * as lib_clerkProfile from "../lib/clerkProfile.js";
 import type * as lib_coachAccess from "../lib/coachAccess.js";
+import type * as lib_coachAccounts from "../lib/coachAccounts.js";
 import type * as lib_coachActivityAdjustments from "../lib/coachActivityAdjustments.js";
 import type * as lib_coachActivityClosure from "../lib/coachActivityClosure.js";
 import type * as lib_coachActivityListing from "../lib/coachActivityListing.js";
@@ -75,6 +83,11 @@ import type {
 declare const fullApi: ApiFromModules<{
   applications: typeof applications;
   clerk: typeof clerk;
+  clerkAccountChanges: typeof clerkAccountChanges;
+  clerkSync: typeof clerkSync;
+  coachAccountCreations: typeof coachAccountCreations;
+  coachAccountDeletions: typeof coachAccountDeletions;
+  coachAccounts: typeof coachAccounts;
   coachActivities: typeof coachActivities;
   coachActivityAdjustments: typeof coachActivityAdjustments;
   coachActivityMigrations: typeof coachActivityMigrations;
@@ -90,6 +103,7 @@ declare const fullApi: ApiFromModules<{
   formTemplates: typeof formTemplates;
   http: typeof http;
   legacyMigration: typeof legacyMigration;
+  "lib/accountJobs": typeof lib_accountJobs;
   "lib/applicationDefaults": typeof lib_applicationDefaults;
   "lib/applicationDocuments": typeof lib_applicationDocuments;
   "lib/applicationSnapshots": typeof lib_applicationSnapshots;
@@ -97,7 +111,9 @@ declare const fullApi: ApiFromModules<{
   "lib/applicationTable": typeof lib_applicationTable;
   "lib/auth": typeof lib_auth;
   "lib/auth_types": typeof lib_auth_types;
+  "lib/clerkProfile": typeof lib_clerkProfile;
   "lib/coachAccess": typeof lib_coachAccess;
+  "lib/coachAccounts": typeof lib_coachAccounts;
   "lib/coachActivityAdjustments": typeof lib_coachActivityAdjustments;
   "lib/coachActivityClosure": typeof lib_coachActivityClosure;
   "lib/coachActivityListing": typeof lib_coachActivityListing;

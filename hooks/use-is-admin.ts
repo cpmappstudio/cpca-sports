@@ -1,43 +1,24 @@
 "use client";
 
-import { useAuth } from "@clerk/nextjs";
-import {
-  isAdminFromSessionClaims,
-  isSuperAdminFromSessionClaims,
-} from "@/lib/auth/roles";
-import { isSingleTenantMode } from "@/lib/tenancy/config";
-
-const SINGLE_TENANT_MODE = isSingleTenantMode();
-
-/**
- * Hook to check if the current user has admin privileges.
- * Uses Clerk Organization roles in multi-tenant mode and user metadata in single-tenant mode.
- *
- * @returns Object containing isAdmin boolean and loading state
- */
+import { useParams } from "next/navigation";
+import { useConvexAuth, useQuery } from "convex/react";
+import { api } from "@/convex/_generated/api";
+import { DEFAULT_TENANT_SLUG } from "@/lib/tenancy/config";
 export function useIsAdmin() {
-  const { has, isLoaded, sessionClaims } = useAuth();
-
-  if (SINGLE_TENANT_MODE) {
-    const isSuperAdmin = isSuperAdminFromSessionClaims(sessionClaims);
-    const isAdmin = isAdminFromSessionClaims(sessionClaims);
-
-    return {
-      isAdmin,
-      isSuperAdmin,
-      isOrgAdmin: false,
-      isLoaded,
-    };
-  }
-
-  const isSuperAdmin = has?.({ role: "org:superadmin" }) ?? false;
-  const isOrgAdmin = has?.({ role: "org:admin" }) ?? false;
-  const isAdmin = isOrgAdmin || isSuperAdmin;
-
+  const { tenant } = useParams<{ tenant?: string }>();
+  const { isAuthenticated, isLoading } = useConvexAuth();
+  const user = useQuery(api.users.me, isAuthenticated ? {} : "skip");
+  const role = user?.memberships.find(
+    (membership) =>
+      membership.organizationSlug === (tenant ?? DEFAULT_TENANT_SLUG),
+  )?.role;
+  const active = Boolean(user?.isActive && !user.deletionPending);
+  const isSuperAdmin = active && Boolean(user?.isSuperAdmin);
+  const isOrgAdmin = active && (role === "admin" || role === "superadmin");
   return {
-    isAdmin,
+    isAdmin: isSuperAdmin || isOrgAdmin,
     isSuperAdmin,
     isOrgAdmin,
-    isLoaded,
+    isLoaded: !isLoading && (!isAuthenticated || user !== undefined),
   };
 }
