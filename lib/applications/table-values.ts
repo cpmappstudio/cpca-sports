@@ -1,6 +1,7 @@
 import type { ApplicationListItem } from "./list-types";
 import type { ApplicationStatus } from "./types";
 import { formatApplicationDate } from "@/components/sections/shell/applications/date-format";
+import { centsToDollars } from "@/lib/utils/currency";
 
 export function getApplicationAccountName(row: ApplicationListItem) {
   return (
@@ -75,6 +76,11 @@ export function convertApplicationsToCSV(
   options: ApplicationTableExportOptions,
 ) {
   if (!columnIds.length) return "";
+  const exportColumnIds = columnIds.flatMap((id) =>
+    id === "paymentProgress"
+      ? [id, "paymentTotalDue", "paymentTotalPaid", "paymentTotalPending"]
+      : [id],
+  );
   const values = rows.map((row) => {
     const base: Record<string, string> = {
       _creationTime: formatApplicationDate(row._creationTime, options.locale),
@@ -88,15 +94,20 @@ export function convertApplicationsToCSV(
         row.paymentSummary.feeCount > 0
           ? `${Math.round(getApplicationPaymentProgress(row.paymentSummary))}%`
           : options.noFees,
+      paymentTotalDue: centsToDollars(row.paymentSummary.totalDue).toFixed(2),
+      paymentTotalPaid: centsToDollars(row.paymentSummary.totalPaid).toFixed(2),
+      paymentTotalPending: centsToDollars(
+        row.paymentSummary.totalPending,
+      ).toFixed(2),
       status: options.statuses[row.status],
     };
-    return columnIds.map((id) =>
+    return exportColumnIds.map((id) =>
       id.startsWith("form:")
         ? formatApplicationTableValue(row.formValues?.[id], options)
         : (base[id] ?? ""),
     );
   });
-  return [columnIds.map((id) => options.labels[id] ?? id), ...values]
+  return [exportColumnIds.map((id) => options.labels[id] ?? id), ...values]
     .map((row) =>
       row
         .map(

@@ -53,6 +53,10 @@ const options = {
   ...copy,
   labels: {
     fullName: "Nombre",
+    paymentProgress: "Pago",
+    paymentTotalDue: "Total a pagar (USD)",
+    paymentTotalPaid: "Total pagado (USD)",
+    paymentTotalPending: "Pendiente (USD)",
     "form:contract": "Contract",
     "form:number": "Puntos",
     "form:checkbox": "Acepta",
@@ -92,13 +96,57 @@ test("exports only visible columns in the requested order with their displayed v
   expect(csv).not.toContain("hidden@example.com");
 });
 
+test("payment expands to monetary totals beside the percentage without changing selected column order", () => {
+  const csv = convertApplicationsToCSV(
+    [row()],
+    ["fullName", "paymentProgress", "form:contract"],
+    options,
+  );
+  expect(csv).toBe(
+    '"Nombre","Pago","Total a pagar (USD)","Total pagado (USD)","Pendiente (USD)","Contract"\n"Student Name","25%","1.00","0.25","0.75","YES"',
+  );
+});
+
+test.each(["en", "es"])(
+  "monetary exports use decimal USD amounts without currency symbols or thousands separators in %s",
+  (locale) => {
+    const app = row();
+    app.paymentSummary = {
+      totalDue: 1234567,
+      totalPaid: 234567,
+      totalPending: 1000000,
+      feeCount: 1,
+      paidCount: 0,
+    };
+    const csv = convertApplicationsToCSV([app], ["paymentProgress"], {
+      ...options,
+      locale,
+    });
+    expect(csv).toContain('"12345.67","2345.67","10000.00"');
+  },
+);
+
+test("payment exports preserve overpayments instead of capping the paid amount at the total due", () => {
+  const app = row();
+  app.paymentSummary = {
+    totalDue: 25000,
+    totalPaid: 30001,
+    totalPending: 0,
+    feeCount: 1,
+    paidCount: 1,
+  };
+  expect(
+    convertApplicationsToCSV([app], ["paymentProgress"], options),
+  ).toContain('"100%","250.00","300.01","0.00"');
+});
+
 test("CSV escapes quotes, commas and line breaks and prevents formula execution", () => {
   const app = row();
   app.applicant.firstName = 'A, "quoted"\nname';
   app.formValues!["form:contract"] = '=HYPERLINK("example.com")';
   const csv = convertApplicationsToCSV(
     [app],
-    ["fullName", "form:contract"],
+    ["fullName", "paymentProgress", "form:contract"],
     options,
   );
   expect(csv).toContain('"A, ""quoted""\nname Name"');
@@ -124,16 +172,19 @@ test("payment exports match the table for zero-value charges and applications wi
   };
   expect(
     convertApplicationsToCSV([app], ["paymentProgress"], options),
-  ).toContain('"0%"');
+  ).toContain('"0%","0.00","0.00","0.00"');
   app.paymentSummary.feeCount = 0;
   expect(
     convertApplicationsToCSV([app], ["paymentProgress"], options),
-  ).toContain('"Sin cobros"');
+  ).toContain('"Sin cobros","0.00","0.00","0.00"');
 });
 
 test("an empty selection does not create an empty CSV and a list without rows retains its headers", () => {
   expect(convertApplicationsToCSV([row()], [], options)).toBe("");
   expect(convertApplicationsToCSV([], ["fullName"], options)).toBe('"Nombre"');
+  expect(convertApplicationsToCSV([], ["paymentProgress"], options)).toBe(
+    '"Pago","Total a pagar (USD)","Total pagado (USD)","Pendiente (USD)"',
+  );
 });
 
 function sortRows(data: ApplicationListItem[], desc: boolean) {

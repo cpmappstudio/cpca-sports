@@ -74,6 +74,7 @@ export function ApplicationsTable({
   const tTable = useTranslations("Common.table");
   const tActions = useTranslations("Common.actions");
   const tDetail = useTranslations("Applications.detail");
+  const tPaymentSummary = useTranslations("Applications.payments.summary");
   const columnLabels = useMemo<Record<string, string>>(() => {
     const base = {
       _creationTime: t("date"),
@@ -136,7 +137,12 @@ export function ApplicationsTable({
   const handleExport = isAdmin
     ? (rows: ApplicationListItem[], visibleColumnIds: string[]) => {
         const csv = convertApplicationsToCSV(rows, visibleColumnIds, {
-          labels: columnLabels,
+          labels: {
+            ...columnLabels,
+            paymentTotalDue: `${tPaymentSummary("totalDue")} (USD)`,
+            paymentTotalPaid: `${tPaymentSummary("totalPaid")} (USD)`,
+            paymentTotalPending: `${tPaymentSummary("pending")} (USD)`,
+          },
           locale,
           yes: tDetail("yes"),
           no: tDetail("no"),
